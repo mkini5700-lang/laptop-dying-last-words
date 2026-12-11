@@ -27,8 +27,14 @@ function buildLine(): string {
 
 // Entry gate: /output/entry.txt must be UTF-8 text of 1 to 120
 // characters, not only white space. This line is 62 chars.
+// The line is pinned exactly: 62 characters, 15 words. The gate
+// allows 1–120, but this entry is one fixed line — pinning its exact
+// shape means any edit to a beat fails loudly instead of silently
+// shipping a different line.
 const MIN_CHARS = 1;
 const MAX_CHARS = 120;
+const EXPECTED_CHARS = 62;
+const EXPECTED_WORDS = 15;
 
 const LINE = buildLine();
 
@@ -41,9 +47,20 @@ function outputDir(): string {
   return process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 }
 
-function validate(line: string): void {
+function countOccurrences(line: string, needle: string): number {
+  return line.split(needle).length - 1;
+}
+
+// Gate: the competition's own limits — 1 to 120 chars, one line, not blank.
+function validateGate(line: string): void {
   if (line.length < MIN_CHARS || line.length > MAX_CHARS) {
     fail(`entry is ${line.length} chars, gate is ${MIN_CHARS}-${MAX_CHARS}`);
+  }
+  if (line.length !== EXPECTED_CHARS) {
+    fail(`entry is ${line.length} chars, expected exactly ${EXPECTED_CHARS}`);
+  }
+  if (line.split(" ").length !== EXPECTED_WORDS) {
+    fail(`entry has ${line.split(" ").length} words, expected exactly ${EXPECTED_WORDS}`);
   }
   if (line.includes("\n") || line.includes("\r")) {
     fail("entry must be a single line");
@@ -51,36 +68,56 @@ function validate(line: string): void {
   if (line.trim().length === 0) {
     fail("entry must not be blank");
   }
-  // The two beats must compose exactly: the line is nothing more
-  // and nothing less than the beats joined with a single space, in
-  // order, each appearing exactly once. A startsWith check would let
-  // trailing junk or a duplicated beat slip through the length gate.
-  if (line !== buildLine()) {
-    fail("entry is not exactly the composed beats");
-  }
-  // Every beat appears exactly once, in array order, back to back:
-  // walk the line beat by beat so a reordered or repeated beat fails.
-  let cursor = 0;
-  for (const beat of BEATS) {
-    if (!line.startsWith(beat, cursor)) {
-      fail("entry beats are out of order");
-    }
-    cursor += beat.length + 1;
-    if (line.indexOf(beat, cursor) !== -1) {
-      fail("entry repeats a beat");
-    }
-  }
-  // Exactly one percent sign in the whole line, inside the held
-  // beat ("at 1%"). A missing or extra one would mean a beat was altered.
-  if (line.split("%").length - 1 !== 1) {
-    fail("entry must contain exactly one percent sign");
+  if (line.includes("  ")) {
+    fail("entry contains a double space");
   }
   if (!line.endsWith(".")) {
     fail("entry must end with a period");
   }
-  if (line.includes("  ")) {
-    fail("entry contains a double space");
+}
+
+// Composition: the line is exactly the beats joined with a single
+// space, in order, each appearing exactly once, the punchline beat
+// last. A startsWith check would let trailing junk or a duplicated
+// beat slip through the length gate, so walk the line beat by beat
+// and require the punchline to close it.
+function validateComposition(line: string): void {
+  if (line !== buildLine()) {
+    fail("entry is not exactly the composed beats");
   }
+  let cursor = 0;
+  for (let i = 0; i < BEATS.length; i++) {
+    const beat = BEATS[i];
+    if (!line.startsWith(beat, cursor)) {
+      fail("entry beats are out of order");
+    }
+    cursor += beat.length;
+    if (i < BEATS.length - 1) {
+      if (line.charAt(cursor) !== " ") {
+        fail("entry beats must be joined with a single space");
+      }
+      cursor += 1;
+    }
+    if (line.indexOf(beat, cursor) !== -1) {
+      fail("entry repeats a beat");
+    }
+  }
+  if (cursor !== line.length) {
+    fail("entry beats do not cover the whole line");
+  }
+  if (!line.endsWith(WORTH_BEAT)) {
+    fail("entry must close on the punchline beat");
+  }
+  // Exactly one percent sign in the whole line, inside the held
+  // beat ("at 1%"). A missing or extra one would mean a beat was altered.
+  if (countOccurrences(line, "%") !== 1) {
+    fail("entry must contain exactly one percent sign");
+  }
+}
+
+// Anchors: the concrete details the joke needs — the 1% battery,
+// watching the human panic, and the "Worth it" punchline.
+function validateAnchors(line: string): void {
   if (!line.includes("1%")) {
     fail("entry must hold the concrete anchor: the 1% battery");
   }
@@ -90,6 +127,12 @@ function validate(line: string): void {
   if (!line.includes("Worth it")) {
     fail("entry must hold the punchline: Worth it");
   }
+}
+
+function validate(line: string): void {
+  validateGate(line);
+  validateComposition(line);
+  validateAnchors(line);
 }
 
 function main(): void {
